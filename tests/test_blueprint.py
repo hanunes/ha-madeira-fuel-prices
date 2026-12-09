@@ -177,3 +177,33 @@ async def test_reminder_conditions(
     await _at(hass, freezer, datetime(2026, 10, day, 18, 0, 1, tzinfo=MADEIRA))
 
     assert bool(events) is sent
+
+
+@pytest.mark.parametrize(
+    ("language", "title", "stale"),
+    [
+        ("en", "Fuel prices may be out of date", "The price data has not changed for 10 days."),
+        ("pt", "Os preços podem estar desatualizados", "Os dados dos preços não mudam há 10 dias."),
+    ],
+)
+async def test_problem_check(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    language: str,
+    title: str,
+    stale: str,
+) -> None:
+    events = await _setup(
+        hass, freezer, datetime(2026, 10, 23, 8, tzinfo=MADEIRA), "unknown", "unknown",
+        notify_problems=True, language=language,
+    )
+    warning = "No order has been found for the week of 2026-10-26."
+    hass.states.async_set(
+        SENSOR + "warnings", "1", {"codes": ["no_new_order"], "messages": [warning]}
+    )
+    hass.states.async_set(
+        SENSOR + "data_updated", datetime(2026, 10, 13, 8, tzinfo=MADEIRA).isoformat()
+    )
+    await _at(hass, freezer, datetime(2026, 10, 23, 9, 0, 1, tzinfo=MADEIRA))
+
+    assert [e.data for e in events] == [{"title": title, "message": f"{warning}\n{stale}"}]

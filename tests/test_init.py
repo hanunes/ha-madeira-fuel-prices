@@ -1,10 +1,11 @@
 """Tests for setup, the sensors and the weekly roll-over."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -108,23 +109,40 @@ async def test_warnings_and_a_missing_price(
     assert warnings.attributes["messages"] == ["No coloured diesel."]
 
 
+# Summer time (23:00 UTC) and winter time (0:00 UTC).
+WINTER_FEED = {
+    **FEED,
+    "current": {**FEED["current"], "valid_from": "2026-11-30"},
+    "next": {**FEED["next"], "valid_from": "2026-12-07"},
+}
+
+
+@pytest.mark.parametrize(
+    ("feed", "monday"),
+    [(FEED, date(2026, 10, 5)), (WINTER_FEED, date(2026, 12, 7))],
+)
 async def test_roll_over_at_midnight_in_madeira(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    feed: dict,
+    monday: date,
 ) -> None:
     await hass.config.async_set_time_zone("Asia/Tokyo")
-    freezer.move_to(datetime(2026, 10, 4, 23, 50, tzinfo=MADEIRA))
-    aioclient_mock.get(FEED_URL, json=FEED)
+    midnight = datetime.combine(monday, time(), MADEIRA)
+    freezer.move_to(midnight - timedelta(minutes=10))
+    aioclient_mock.get(FEED_URL, json=feed)
     await _setup(hass)
     assert hass.states.get(PETROL).state == "2.029"
     assert aioclient_mock.call_count == 1
 
-    freezer.move_to(datetime(2026, 10, 5, 0, 0, 6, tzinfo=MADEIRA))
+    freezer.move_to(midnight + timedelta(seconds=6))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert aioclient_mock.call_count == 1  # switched without a fetch
     assert hass.states.get(PETROL).state == "2.021"
-    assert hass.states.get("sensor.madeira_fuel_prices_valid_from").state == "2026-10-05"
+    assert hass.states.get("sensor.madeira_fuel_prices_valid_from").state == monday.isoformat()
     assert hass.states.get(NEXT_PETROL).state == "unknown"
     assert hass.states.get("sensor.madeira_fuel_prices_next_valid_from").state == "unknown"
 

@@ -322,26 +322,19 @@ actions:
           {% endif %}
         {% endfor %}
         {{ ns.out }}
-      changed: >-
-        {% set ns = namespace(any=false) %}
+      # Next price minus price in force, for each selected fuel with both known.
+      deltas: >-
+        {% set ns = namespace(out=[]) %}
         {% for f in fuels %}
           {% set new = states(next_entities[f]) %}
           {% set old = states(current_entities[f]) %}
-          {% if is_number(new) and is_number(old) and (new | float) != (old | float) %}
-            {% set ns.any = true %}
+          {% if is_number(new) and is_number(old) %}
+            {% set ns.out = ns.out + [new | float - old | float] %}
           {% endif %}
         {% endfor %}
-        {{ ns.any }}
-      increased: >-
-        {% set ns = namespace(any=false) %}
-        {% for f in fuels %}
-          {% set new = states(next_entities[f]) %}
-          {% set old = states(current_entities[f]) %}
-          {% if is_number(new) and is_number(old) and (new | float) > (old | float) %}
-            {% set ns.any = true %}
-          {% endif %}
-        {% endfor %}
-        {{ ns.any }}
+        {{ ns.out }}
+      changed: "{{ deltas | reject('eq', 0) | list | count > 0 }}"
+      increased: "{{ deltas | select('gt', 0) | list | count > 0 }}"
       days_to_next: >-
         {% set d = strptime(states(next_valid_from_entity), '%Y-%m-%d', none) %}
         {{ (d.date() - now().date()).days if d is not none else -1 }}
